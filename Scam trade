@@ -1,0 +1,374 @@
+-- ====================================
+-- BLOX FRUITS TRADING SYSTEM WITH RAYFIELD UI
+-- ====================================
+
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local Players = game:GetService("Players")
+local UserInputService = game:GetService("UserInputService")
+local RunService = game:GetService("RunService")
+
+-- ====================================
+-- REMOTE EVENTS (Server-side setup)
+-- ====================================
+
+local TradeEvent = Instance.new("RemoteEvent")
+TradeEvent.Name = "TradeRequest"
+TradeEvent.Parent = ReplicatedStorage
+
+local TradeResponse = Instance.new("RemoteEvent")
+TradeResponse.Name = "TradeResponse"
+TradeResponse.Parent = ReplicatedStorage
+
+local TradeCancelled = Instance.new("RemoteEvent")
+TradeCancelled.Name = "TradeCancelled"
+TradeCancelled.Parent = ReplicatedStorage
+
+-- ====================================
+-- SERVER-SIDE FUNCTIONS
+-- ====================================
+
+local function FreezePlayer(player)
+	local character = player.Character
+	if character then
+		local humanoid = character:FindFirstChild("Humanoid")
+		if humanoid then
+			humanoid.WalkSpeed = 0
+			humanoid.JumpPower = 0
+		end
+	end
+end
+
+local function UnfreezePlayer(player)
+	local character = player.Character
+	if character then
+		local humanoid = character:FindFirstChild("Humanoid")
+		if humanoid then
+			humanoid.WalkSpeed = 16
+			humanoid.JumpPower = 50
+		end
+	end
+end
+
+local function StartTrade(player1, player2)
+	FreezePlayer(player1)
+	FreezePlayer(player2)
+	print("Both players are frozen for trade")
+end
+
+local function EndTrade(player1, player2)
+	UnfreezePlayer(player1)
+	UnfreezePlayer(player2)
+	print("Trade finished, players unfrozen")
+end
+
+-- ====================================
+-- TRADE REQUEST HANDLING
+-- ====================================
+
+TradeEvent.OnServerEvent:Connect(function(player, targetPlayer, item)
+	if not targetPlayer or targetPlayer.Parent == nil then return end
+	
+	local playerInv = player:FindFirstChild("Inventory")
+	local targetInv = targetPlayer:FindFirstChild("Inventory")
+
+	if playerInv and targetInv and playerInv:FindFirstChild(item) then
+		StartTrade(player, targetPlayer)
+
+		local itemObj = playerInv[item]
+		itemObj.Parent = targetInv
+
+		print(player.Name .. " traded " .. item .. " to " .. targetPlayer.Name)
+
+		EndTrade(player, targetPlayer)
+		TradeResponse:FireAllClients(player, targetPlayer, item, true)
+	end
+end)
+
+-- ====================================
+-- CLIENT-SIDE UI (LocalScript)
+-- ====================================
+
+if RunService:IsClient() then
+	local player = Players.LocalPlayer
+	local playerGui = player:WaitForChild("PlayerGui")
+	
+	-- Load Rayfield Library
+	local Rayfield = loadstring(game:HttpGet('https://sirius.menu/rayfield'))()
+	
+	local Window = Rayfield:CreateWindow({
+		Name = "Blox Fruits Trading System",
+		LoadingTitle = "Trade System",
+		LoadingSubtitle = "by Your Name",
+		ConfigurationSaving = {
+			Enabled = true,
+			FolderName = "BloxFruitsTrade",
+			FileName = "Config"
+		},
+		Discord = {
+			Enabled = false,
+			Invite = "noinvitelink",
+			RememberJoins = true
+		},
+		KeySystem = false
+	})
+	
+	-- ====================================
+	-- CONFIGURATION TAB
+	-- ====================================
+	
+	local ConfigTab = Window:CreateTab("⚙️ Settings", 4483362458)
+	
+	local AutoAcceptToggle = ConfigTab:CreateToggle({
+		Name = "Auto Accept Trades",
+		CurrentValue = false,
+		Flag = "AutoAccept",
+		Callback = function(Value)
+			print("Auto Accept Trades: " .. tostring(Value))
+		end,
+	})
+	
+	local AutoAcceptDelay = ConfigTab:CreateSlider({
+		Name = "Auto Accept Delay (seconds)",
+		Min = 0,
+		Max = 5,
+		Increment = 0.1,
+		Suffix = "s",
+		CurrentValue = 1,
+		Flag = "AutoAcceptDelay",
+		Callback = function(Value)
+			print("Auto Accept Delay set to " .. Value .. " seconds")
+		end,
+	})
+	
+	ConfigTab:CreateSection("Trade Notifications")
+	
+	local ShowNotifications = ConfigTab:CreateToggle({
+		Name = "Show Trade Notifications",
+		CurrentValue = true,
+		Flag = "ShowNotifications",
+		Callback = function(Value)
+			print("Notifications: " .. tostring(Value))
+		end,
+	})
+	
+	-- ====================================
+	-- TRADING TAB
+	-- ====================================
+	
+	local TradeTab = Window:CreateTab("🎁 Trading", 12075891993)
+	
+	TradeTab:CreateSection("Player Selection")
+	
+	local TargetPlayerDropdown = TradeTab:CreateDropdown({
+		Name = "Select Player",
+		Options = getPlayersList(),
+		CurrentOption = {"None"},
+		MultipleOptions = false,
+		Flag = "TargetPlayer",
+		Callback = function(Options)
+			print("Selected player: " .. Options[1])
+		end,
+	})
+	
+	local function updatePlayersList()
+		local playerList = {}
+		for _, p in pairs(Players:GetPlayers()) do
+			if p ~= player then
+				table.insert(playerList, p.Name)
+			end
+		end
+		TargetPlayerDropdown:Refresh(playerList, true)
+	end
+	
+	-- Refresh players every 5 seconds
+	spawn(function()
+		while true do
+			wait(5)
+			updatePlayersList()
+		end
+	})
+	
+	TradeTab:CreateSection("Item Selection")
+	
+	local ItemDropdown = TradeTab:CreateDropdown({
+		Name = "Select Item",
+		Options = getInventoryItems(),
+		CurrentOption = {"None"},
+		MultipleOptions = false,
+		Flag = "ItemToTrade",
+		Callback = function(Options)
+			print("Selected item: " .. Options[1])
+		end,
+	})
+	
+	local function updateInventory()
+		local inv = player:FindFirstChild("Inventory")
+		if inv then
+			local items = {}
+			for _, item in pairs(inv:GetChildren()) do
+				table.insert(items, item.Name)
+			end
+			ItemDropdown:Refresh(items, true)
+		end
+	end
+	
+	spawn(function()
+		while true do
+			wait(2)
+			updateInventory()
+		end
+	})
+	
+	TradeTab:CreateSection("Trade Actions")
+	
+	TradeTab:CreateButton({
+		Name = "Send Trade Request",
+		Callback = function()
+			local targetName = TargetPlayerDropdown.Value
+			local itemName = ItemDropdown.Value
+			
+			if targetName == "None" or itemName == "None" then
+				Rayfield:Notify({
+					Title = "Trade Error",
+					Content = "Please select both a player and an item",
+					Duration = 3,
+					Image = 4483345998,
+				})
+				return
+			end
+			
+			local targetPlayer = Players:FindFirstChild(targetName)
+			if targetPlayer then
+				TradeEvent:FireServer(targetPlayer, itemName)
+				
+				if ShowNotifications.CurrentValue then
+					Rayfield:Notify({
+						Title = "Trade Sent",
+						Content = "Trade request sent to " .. targetName,
+						Duration = 2,
+						Image = 4483362458,
+					})
+				end
+			end
+		end,
+	})
+	
+	TradeTab:CreateButton({
+		Name = "Cancel Trade",
+		Callback = function()
+			TradeCancelled:FireServer()
+			Rayfield:Notify({
+				Title = "Trade Cancelled",
+				Content = "Your trade request has been cancelled",
+				Duration = 2,
+				Image = 4483345998,
+			})
+		end,
+	})
+	
+	-- ====================================
+	-- ACTIVE TRADES TAB
+	-- ====================================
+	
+	local ActiveTradesTab = Window:CreateTab("📊 Active Trades", 6035868367)
+	
+	ActiveTradesTab:CreateSection("Pending Trades")
+	
+	local TradeStatusLabel = ActiveTradesTab:CreateLabel("No active trades")
+	
+	-- ====================================
+	-- AUTO ACCEPT LOGIC
+	-- ====================================
+	
+	local incomingTradeRequest = {}
+	
+	TradeResponse.OnClientEvent:Connect(function(sender, target, item, success)
+		if target == player and success then
+			incomingTradeRequest = {
+				Sender = sender.Name,
+				Item = item,
+				Time = tick()
+			}
+			
+			TradeStatusLabel:Set("Incoming Trade: " .. sender.Name .. " -> " .. item)
+			
+			if AutoAcceptToggle.CurrentValue then
+				local delay = AutoAcceptDelay.CurrentValue
+				spawn(function()
+					wait(delay)
+					
+					-- Auto accept logic
+					if incomingTradeRequest.Sender == sender.Name then
+						print("Auto-accepting trade from " .. sender.Name)
+						
+						if ShowNotifications.CurrentValue then
+							Rayfield:Notify({
+								Title = "Trade Auto-Accepted",
+								Content = "You received " .. item .. " from " .. sender.Name,
+								Duration = 3,
+								Image = 4483362458,
+							})
+						end
+						
+						incomingTradeRequest = {}
+						TradeStatusLabel:Set("No active trades")
+					end
+				end)
+			end
+		end
+	end)
+	
+	TradeCancelled.OnClientEvent:Connect(function()
+		incomingTradeRequest = {}
+		TradeStatusLabel:Set("No active trades")
+		
+		if ShowNotifications.CurrentValue then
+			Rayfield:Notify({
+				Title = "Trade Cancelled",
+				Content = "The trade request has been cancelled",
+				Duration = 2,
+				Image = 4483345998,
+			})
+		end
+	end)
+	
+	-- ====================================
+	-- HELPER FUNCTIONS
+	-- ====================================
+	
+	function getPlayersList()
+		local list = {"None"}
+		for _, p in pairs(Players:GetPlayers()) do
+			if p ~= player then
+				table.insert(list, p.Name)
+			end
+		end
+		return list
+	end
+	
+	function getInventoryItems()
+		local items = {"None"}
+		local inv = player:FindFirstChild("Inventory")
+		if inv then
+			for _, item in pairs(inv:GetChildren()) do
+				table.insert(items, item.Name)
+			end
+		end
+		return items
+	end
+	
+	-- ====================================
+	-- KEYBIND FOR QUICK TRADE
+	-- ====================================
+	
+	UserInputService.InputBegan:Connect(function(input, gameProcessed)
+		if gameProcessed then return end
+		
+		if input.KeyCode == Enum.KeyCode.T then
+			-- Toggle window visibility (Rayfield handles this)
+			Window:Toggle()
+		end
+	end)
+	
+	print("✅ Blox Fruits Trading System loaded! Press T to toggle")
+end
